@@ -76,9 +76,9 @@ Conditions:
 
 Rules:
   CiBuildRequiresKmsKey:
-    RuleCondition: !Condition IsCiBuild
+    RuleCondition: !Not [!Equals [!Ref CiSuffix, ""]]
     Assertions:
-      - Assert: !Condition HasKmsKey
+      - Assert: !Not [!Equals [!Ref KmsKey, ""]]
         AssertDescription: KmsKey is required when CiSuffix is set, to encrypt the CI bucket.
 
 Resources:
