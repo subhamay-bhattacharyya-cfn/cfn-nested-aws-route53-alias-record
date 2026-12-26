@@ -1,137 +1,236 @@
-AWSTemplateFormatVersion: '2010-09-09'
-
-Description: 'Root CloudFormation template that invokes a nested S3 bucket stack'
-
-Metadata:
-  AWS::CloudFormation::Interface:
-    ParameterGroups:
-      - Label:
-          default: "Nested Stack Configuration"
-        Parameters:
-          - NestedStacksS3BucketName
-      - Label:
-          default: "Common Bucket Configuration"
-        Parameters:
-          - ProjectName
-          - Environment
-      - Label:
-          default: "Bucket Configuration"
-        Parameters:
-          - BucketBaseName
-      - Label:
-          default: "Encryption Configuration"
-        Parameters:
-          - KmsKey
-          - EnableBucketKey
-      - Label:
-          default: "Advanced Configuration"
-        Parameters:
-          - CiSuffix
-    ParameterLabels:
-      NestedStacksS3BucketName:
-        default: "S3 Bucket Name"
-      ProjectName:
-        default: "Project Name"
-      BucketBaseName:
-        default: "Bucket Base Name"
-      Environment:
-        default: "Environment"
-      CiSuffix:
-        default: "CI Suffix"
-      KmsKey:
-        default: "KMS Key (ARN / Alias)"
-      EnableBucketKey:
-        default: "Enable S3 Bucket Key"
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Route 53 alias record pointing a subdomain at a CloudFront distribution. When CiSuffix is set, a CI S3 bucket and CloudFront distribution are created and the record points at that distribution.
 
 Parameters:
-  NestedStacksS3BucketName:
+  HostedZoneId:
     Type: String
-    Default: "subhamay-cfn-templates-bucket-270453428528-us-east-1"
-    Description: "S3 bucket name where the nested CloudFormation template is stored"
-    MinLength: 3
-    MaxLength: 63
-    AllowedPattern: "^[a-z0-9][a-z0-9.-]*[a-z0-9]$"
-    ConstraintDescription: "S3 bucket name must be 3-63 characters, start and end with lowercase letter or number, and can contain hyphens and dots"
+    Default: Z04971833SSSXE4CFQ3M
+    Description: ID of the existing public hosted zone (for example, Z1234567890ABC)
 
-  ProjectName:
+  DomainName:
     Type: String
-    Default: "ztc-etl"
-    Description: "Project name to use as a bucket prefix"
-    MinLength: 1
-    MaxLength: 20
-    AllowedPattern: "^[a-z0-9-]+$"
-    ConstraintDescription: "Project name must be lowercase letters, numbers, and hyphens only"
+    Default: aws-projects.site
+    Description: Domain name of the hosted zone (for example, example.com)
 
-  BucketBaseName:
+  SubDomainName:
     Type: String
-    Default: "csv-raw-data"
-    MinLength: 1
-    MaxLength: 20
-    AllowedPattern: "^[a-z0-9.-]+$"
-    ConstraintDescription: "Bucket base name must be 1-20 characters and can only contain lowercase letters, numbers, hyphens, and dots"
-    Description: Base name for the S3 bucket (account ID, environment, and region will be appended)
+    Default: ci
+    Description: Subdomain to create (for example, www or app). Leave empty to use the bare domain.
+
+  DistributionDomainName:
+    Type: String
+    Default: ""
+    Description: CloudFront domain name, such as d111111abcdef8.cloudfront.net. Ignored when CiSuffix is set, because the CI distribution's domain name is used instead.
+
+  AliasTargetType:
+    Type: String
+    Default: CloudFront
+    AllowedValues: [CloudFront, LoadBalancer, Ec2]
+    Description: "What the record points at. CloudFront and LoadBalancer create alias records. Ec2 creates a plain A record to Ec2PublicIp, because EC2 instances cannot be alias targets. Ignored when CiSuffix is set, because the CI distribution is always used."
+
+  LoadBalancerDNSName:
+    Type: String
+    Default: ""
+    Description: "DNS name of the Elastic Load Balancer (ALB, NLB or CLB), for example my-alb-123.us-east-1.elb.amazonaws.com. Used when AliasTargetType is LoadBalancer."
+
+  LoadBalancerHostedZoneId:
+    Type: String
+    Default: ""
+    Description: "Canonical hosted zone ID of the load balancer, shown on its details page in the console. Used when AliasTargetType is LoadBalancer."
+
+  CloudFrontHostedZoneId:
+    Type: String
+    Default: Z2FDTNDATAQYW2
+    Description: "Hosted zone ID that Route 53 uses for CloudFront alias targets. AWS publishes one value for all CloudFront distributions, so the default rarely needs changing. Used when the target is CloudFront."
+
+  Ec2PublicIp:
+    Type: String
+    Default: ""
+    Description: "Public IPv4 address of the EC2 instance. Use an Elastic IP, because a plain public IP changes when the instance stops or starts. Used when AliasTargetType is Ec2."
+
+  CreateIPv6Record:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Also create an AAAA alias record for IPv6 clients (not created for Ec2 targets)
 
   KmsKey:
     Type: String
     Default: ""
-    AllowedPattern: "^(alias/[a-zA-Z0-9_-]+|arn:aws:kms:[a-z0-9-]+:[0-9]+:key/[a-zA-Z0-9-]+|[a-zA-Z0-9_-]+)?$"
-    ConstraintDescription: "KMS Key can be a key name (e.g., my-key, auto-converted to alias/my-key), a KMS key alias (e.g., alias/my-key), or a full KMS key ARN (e.g., arn:aws:kms:region:account:key/key-id), or leave empty for no KMS encryption"
-    Description: "Optional KMS Key for S3 bucket encryption. Accepts: key name (my-key), alias (alias/my-key), or ARN (arn:aws:kms:region:account:key/key-id). Plain key names are auto-converted to aliases."
-
-  EnableBucketKey:
-    Type: String
-    Default: "false"
-    AllowedValues:
-      - "true"
-      - "false"
-    Description: "Enable S3 Bucket Key for KMS encryption cost optimization (only applicable when KmsKey is provided)"
-
-  Environment:
-    Type: String
-    Default: devl
-    Description: "Deployment environment for the S3 bucket"
+    Description: "Existing customer managed KMS key that encrypts the CI bucket, as a key ID, key ARN, or alias (alias/my-key). Required when CiSuffix is set. The key policy must allow cloudfront.amazonaws.com to kms:Decrypt for this account's CI distributions, or CloudFront gets 403 from the bucket."
 
   CiSuffix:
     Type: String
     Default: ""
-    Description: "Optional CI suffix to append to the bucket name"
+    Description: "Optional CI suffix. When set, the stack runs as a CI pipeline and creates its own REST API and MOCK method. Leave empty for a normal deployment."
+
+Conditions:
+  HasSubDomain: !Not [!Equals [!Ref SubDomainName, ""]]
+  AddIPv6: !Equals [!Ref CreateIPv6Record, "true"]
+  IsCiBuild: !Not [!Equals [!Ref CiSuffix, ""]]
+  IsEc2Target: !And [!Not [!Condition IsCiBuild], !Equals [!Ref AliasTargetType, Ec2]]
+  IsCloudFrontTarget: !Or [!Condition IsCiBuild, !Equals [!Ref AliasTargetType, CloudFront]]
+  IsAliasTarget: !Not [!Condition IsEc2Target]
+  AddIPv6Record: !And [!Condition AddIPv6, !Condition IsAliasTarget]
+  HasKmsKey: !Not [!Equals [!Ref KmsKey, ""]]
+
+Rules:
+  CiBuildRequiresKmsKey:
+    RuleCondition: !Condition IsCiBuild
+    Assertions:
+      - Assert: !Condition HasKmsKey
+        AssertDescription: KmsKey is required when CiSuffix is set, to encrypt the CI bucket.
 
 Resources:
-  S3BucketNestedStack:
-    Type: AWS::CloudFormation::Stack
-    DeletionPolicy: Delete
-    UpdateReplacePolicy: Delete
+  CiBucket:
+    Type: AWS::S3::Bucket
+    Condition: IsCiBuild
     Metadata:
       com.aws.cloudformation.Context:
-        why: "Invokes the nested S3 bucket CloudFormation template to create a versioned, encrypted S3 bucket with public access blocking and optional logging/website configuration"
-        must:
-          - "Nested template must be accessible at the specified S3 location"
-          - "IAM principal must have s3:GetObject permission on the template S3 bucket"
-          - "CloudFormation service must have permission to assume the required IAM role for S3 and KMS operations"
+        why: "Holds CI build content. Public access is blocked, so objects are served only through the CI CloudFront distribution."
+        trust: {src: infer, conf: low, note: "rationale not documented"}
     Properties:
-      TemplateURL: !Sub https://${NestedStacksS3BucketName}.s3.us-east-1.amazonaws.com/cfn-nested-aws-s3-bucket/template.yaml
-      Parameters:
-        ProjectName: !Ref ProjectName
-        BucketBaseName: !Ref BucketBaseName
-        KmsKey: !Ref KmsKey
-        EnableBucketKey: !Ref EnableBucketKey
-        Environment: !Ref Environment
-        CiSuffix: !Ref CiSuffix
-      Tags:
-        - Key: ManagedBy
-          Value: RootStack
-        - Key: NestedStackPurpose
-          Value: S3BucketCreation
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !If [HasKmsKey, !Ref KmsKey, !Ref AWS::NoValue]
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  CiOriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Condition: IsCiBuild
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Lets the CI distribution sign its requests to the private CI bucket with SigV4, so the bucket can stay non-public."
+        trust: {src: infer, conf: low, note: "rationale not documented"}
+        must:
+          - "CiDistribution origin must reference this OAC with sigv4 signing, and CiBucketPolicy must allow only that distribution, or CloudFront gets 403 from the bucket"
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${AWS::StackName}-oac"
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  CiDistribution:
+    Type: AWS::CloudFront::Distribution
+    Condition: IsCiBuild
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Serves CI build content from the CI bucket over HTTPS. The alias records point at its domain name when CiSuffix is set."
+        must:
+          - "Origin must use CiOriginAccessControl, or S3 requests fail"
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Sub "CI distribution for ${CiSuffix}"
+        Origins:
+          - Id: CiBucketOrigin
+            DomainName: !GetAtt CiBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt CiOriginAccessControl.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ""
+        DefaultCacheBehavior:
+          TargetOriginId: CiBucketOrigin
+          ViewerProtocolPolicy: redirect-to-https
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # Managed-CachingOptimized
+
+  CiBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Condition: IsCiBuild
+    Properties:
+      Bucket: !Ref CiBucket
+      PolicyDocument:
+        Statement:
+          - Sid: AllowCloudFrontServicePrincipalRead
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub "${CiBucket.Arn}/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${CiDistribution}"
+
+  IPv4AliasRecord:
+    Type: AWS::Route53::RecordSet
+    Condition: IsAliasTarget
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Points the subdomain (or bare domain) at the target over IPv4: the CI distribution when CiSuffix is set, otherwise CloudFront or a load balancer, depending on AliasTargetType. Not created for Ec2 targets, which use Ec2IPv4Record."
+        must:
+          - "For CloudFront and load balancer targets, AliasTarget HostedZoneId must be the target's hosted zone ID: CloudFrontHostedZoneId for CloudFront, the load balancer's canonical hosted zone ID for ELB"
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !If
+        - HasSubDomain
+        - !Sub "${SubDomainName}.${DomainName}"
+        - !Ref DomainName
+      Type: A
+      AliasTarget:
+        HostedZoneId: !If [IsCloudFrontTarget, !Ref CloudFrontHostedZoneId, !Ref LoadBalancerHostedZoneId]
+        DNSName: !If
+          - IsCiBuild
+          - !GetAtt CiDistribution.DomainName
+          - !If [IsCloudFrontTarget, !Ref DistributionDomainName, !Ref LoadBalancerDNSName]
+        EvaluateTargetHealth: false
+
+  Ec2IPv4Record:
+    Type: AWS::Route53::RecordSet
+    Condition: IsEc2Target
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Points the subdomain (or bare domain) at an EC2 instance's public IPv4 address with a plain A record, because EC2 instances cannot be Route 53 alias targets."
+        must:
+          - "Ec2PublicIp must be an Elastic IP, or the record breaks when the instance stops or starts"
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !If
+        - HasSubDomain
+        - !Sub "${SubDomainName}.${DomainName}"
+        - !Ref DomainName
+      Type: A
+      TTL: "300"
+      ResourceRecords:
+        - !Ref Ec2PublicIp
+
+  IPv6AliasRecord:
+    Type: AWS::Route53::RecordSet
+    Condition: AddIPv6Record
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Points the subdomain (or bare domain) at the same target as IPv4AliasRecord over IPv6 (AAAA), when CreateIPv6Record is true. Not created for Ec2 targets, which have no alias target."
+        must:
+          - "For CloudFront and load balancer targets, AliasTarget HostedZoneId must be the target's hosted zone ID: CloudFrontHostedZoneId for CloudFront, the load balancer's canonical hosted zone ID for ELB"
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !If
+        - HasSubDomain
+        - !Sub "${SubDomainName}.${DomainName}"
+        - !Ref DomainName
+      Type: AAAA
+      AliasTarget:
+        HostedZoneId: !If [IsCloudFrontTarget, !Ref CloudFrontHostedZoneId, !Ref LoadBalancerHostedZoneId]
+        DNSName: !If
+          - IsCiBuild
+          - !GetAtt CiDistribution.DomainName
+          - !If [IsCloudFrontTarget, !Ref DistributionDomainName, !Ref LoadBalancerDNSName]
+        EvaluateTargetHealth: false
 
 Outputs:
-  NestedStackId:
-    Description: "ID of the nested stack"
-    Value: !Ref S3BucketNestedStack
+  RecordFQDN:
+    Description: Domain name that now resolves to the target
+    Value: !If [IsEc2Target, !Ref Ec2IPv4Record, !Ref IPv4AliasRecord]
 
-  S3BucketName:
-    Description: "Name of the S3 bucket created by the nested stack"
-    Value: !GetAtt S3BucketNestedStack.Outputs.S3BucketName
-
-  S3BucketArn:
-    Description: "ARN of the S3 bucket created by the nested stack"
-    Value: !GetAtt S3BucketNestedStack.Outputs.S3BucketArn
+  CiDistributionDomainName:
+    Condition: IsCiBuild
+    Description: Domain name of the CI CloudFront distribution (only created for CI builds)
+    Value: !GetAtt CiDistribution.DomainName

@@ -1,4 +1,4 @@
-# CloudFormation Nested Stack Template : Route53 Alias Record
+# CloudFormation Template : Route53 Alias Record
 
 <!-- Row 1: Status - Most Important -->
 [![Release](https://img.shields.io/github/v/release/subhamay-bhattacharyya-cfn/cfn-nested-aws-route53-alias-record?label=Release)](https://github.com/subhamay-bhattacharyya-cfn/cfn-nested-aws-route53-alias-record/releases)&nbsp;[![Release Workflow](https://github.com/subhamay-bhattacharyya-cfn/cfn-nested-aws-route53-alias-record/actions/workflows/ci.yaml/badge.svg)](https://github.com/subhamay-bhattacharyya-cfn/cfn-nested-aws-route53-alias-record/actions/workflows/ci.yaml)&nbsp;[![Issues](https://img.shields.io/github/issues/subhamay-bhattacharyya-cfn/cfn-nested-aws-route53-alias-record)](https://github.com/subhamay-bhattacharyya-cfn/cfn-nested-aws-route53-alias-record/issues)&nbsp;[![Last Commit](https://img.shields.io/github/last-commit/subhamay-bhattacharyya-cfn/cfn-nested-aws-route53-alias-record)](https://github.com/subhamay-bhattacharyya-cfn/cfn-nested-aws-route53-alias-record/commits)
@@ -17,233 +17,131 @@
 
 ---
 
-This repository contains nested CloudFormation templates for deploying S3 buckets with security best practices and optional policy enforcement.
+A CloudFormation template that creates Route 53 alias records (IPv4, and optionally IPv6) for a subdomain or bare domain in an existing public hosted zone. The record can point at a CloudFront distribution, an Elastic Load Balancer, or an EC2 instance. When `CiSuffix` is set, the template also creates a CI S3 bucket and CloudFront distribution and points the record at them.
 
 ## Overview
 
-This is a **nested stack template** designed to be invoked from a parent/root CloudFormation stack. Templates are stored in this repository and should be uploaded to an S3 bucket for reference by parent stacks.
+The template is at [`cloudformation/template.yaml`](cloudformation/template.yaml). It is a standalone stack, so you can deploy it directly or reference it from a parent stack.
 
-## Template Files
+## Resources Created
 
-### CloudFormation Templates
-
-- **`templates/s3-bucket.yaml`** — Nested template for S3 bucket creation (versioning, public access blocking)
-- **`templates/s3-bucket-policy.yaml`** — Optional nested template for S3 bucket policy (encryption enforcement, secure transport)
-
-### Parameter Files
-
-- **`parameters/parameters.json`** — Parameter values for development environment
-
-## Template Features
-
-### S3 Bucket Template (s3-bucket.yaml)
-
-- ✅ Versioning enabled by default
-- ✅ Public Access Blocking
-- ✅ Smart bucket naming (project prefix, account ID, environment, region)
-- ✅ Optional CI suffix support
-
-### S3 Bucket Policy Template (s3-bucket-policy.yaml)
-
-- ✅ Encryption enforcement on uploads
-- ✅ Secure transport enforcement (HTTPS only)
-- ✅ Optional/conditional policy rules
+| Resource | Created when | Purpose |
+| ---------- | -------------- | --------- |
+| `IPv4AliasRecord` | `AliasTargetType` is `CloudFront` or `LoadBalancer`, or CI build | A alias record to the target |
+| `IPv6AliasRecord` | `CreateIPv6Record` is `true` and the target is not `Ec2` | AAAA alias record to the same target |
+| `Ec2IPv4Record` | `AliasTargetType` is `Ec2` (and not a CI build) | Plain A record to `Ec2PublicIp` |
+| `CiBucket` | `CiSuffix` is set | Private S3 bucket for CI content. Versioned, KMS-encrypted, public access blocked |
+| `CiOriginAccessControl` | `CiSuffix` is set | Lets CloudFront sign requests to the private bucket (SigV4) |
+| `CiDistribution` | `CiSuffix` is set | CloudFront distribution serving the CI bucket over HTTPS |
+| `CiBucketPolicy` | `CiSuffix` is set | Allows only `CiDistribution` to read objects from the bucket |
 
 ## Parameters
 
-### S3 Bucket Parameters
-
 | Parameter | Type | Default | Description |
 | ----------- | ------ | --------- | ------------- |
-| `ProjectName` | String | — | Project name to use as bucket prefix (required) |
-| `BucketBaseName` | String | `cfn-bucket` | Base name for S3 bucket |
-| `environment` | String | `devl` | Deployment environment (devl, stag, prod) |
-| `CiSuffix` | String | `""` | Optional CI suffix to append to bucket name |
+| `HostedZoneId` | String | `Z04971833SSSXE4CFQ3M` | ID of the existing public hosted zone that receives the record |
+| `DomainName` | String | `aws-projects.site` | Domain name of the hosted zone |
+| `SubDomainName` | String | `ci` | Subdomain to create. Leave empty to use the bare domain |
+| `AliasTargetType` | String | `CloudFront` | `CloudFront`, `LoadBalancer`, or `Ec2`. Ignored when `CiSuffix` is set |
+| `DistributionDomainName` | String | `""` | CloudFront domain name (for example, `d111111abcdef8.cloudfront.net`). Used when the target is CloudFront |
+| `LoadBalancerDNSName` | String | `""` | DNS name of the ALB, NLB or CLB. Used when the target is a load balancer |
+| `LoadBalancerHostedZoneId` | String | `""` | Canonical hosted zone ID of the load balancer, shown on its details page |
+| `CloudFrontHostedZoneId` | String | `Z2FDTNDATAQYW2` | Hosted zone ID for CloudFront alias targets. AWS uses one value for all distributions |
+| `Ec2PublicIp` | String | `""` | Public IPv4 address of the EC2 instance. Use an Elastic IP. Used when the target is Ec2 |
+| `CreateIPv6Record` | String | `"true"` | Also create an AAAA record (`"true"` or `"false"`). Not created for Ec2 targets |
+| `KmsKey` | String | `""` | Existing customer managed KMS key that encrypts the CI bucket: key ID, key ARN, or `alias/...`. Required when `CiSuffix` is set |
+| `CiSuffix` | String | `""` | Optional CI suffix. When set, the stack runs as a CI build and creates the CI resources |
 
-### S3 Bucket Policy Parameters
+## Conditions and Rules
 
-**Generic (Standalone) Mode:**
-
-| Parameter | Type | Description |
-| ----------- | ------ | ------------- |
-| `BucketName` | String | Direct bucket name (use for any bucket) |
-
-**Integrated Mode (with bucket template):**
-
-| Parameter | Type | Default | Description |
-| ----------- | ------ | --------- | ------------- |
-| `ProjectName` | String | — | Project name (must match bucket template) |
-| `BucketBaseName` | String | `cfn-bucket` | Base name (must match bucket template) |
-| `environment` | String | `devl` | Environment (must match bucket template) |
-| `CiSuffix` | String | `""` | CI suffix (must match bucket template) |
-
-**Usage:** If `BucketName` is provided (non-empty), it takes precedence. Otherwise, the bucket name is constructed from ProjectName/BucketBaseName/environment/CiSuffix.
+- **CI build:** `CiSuffix` is not empty. CI builds always point the record at `CiDistribution`, whatever `AliasTargetType` is.
+- **EC2 target:** `AliasTargetType` is `Ec2` and not a CI build. EC2 instances cannot be Route 53 alias targets, so the template creates a plain A record instead. No AAAA record is created.
+- **Rule `CiBuildRequiresKmsKey`:** a CI build fails validation if `KmsKey` is empty, so the CI bucket is never created unencrypted.
 
 ## Outputs
 
-### S3 Bucket Template Outputs
-
-- `S3BucketName` — S3 bucket name
-- `S3BucketArn` — S3 bucket ARN
-
-### S3 Bucket Policy Template Outputs
-
-- `BucketName` — Bucket name with policy applied
-- `PolicyStatus` — Policy application status (Applied)
+- `RecordFQDN` — Domain name that resolves to the target (`Ec2IPv4Record` for Ec2 targets, otherwise `IPv4AliasRecord`)
+- `CiDistributionDomainName` — Domain name of the CI distribution (CI builds only)
 
 ## Usage
 
-### 1. Upload Templates to S3
+### 1. Prepare Parameter Values
+
+Pass parameters with `--parameter-overrides` or a parameters file. Example for a CloudFront target:
 
 ```bash
-aws s3 cp templates/s3-bucket.yaml s3://your-cfn-bucket/templates/s3-bucket.yaml
-aws s3 cp templates/s3-bucket-policy.yaml s3://your-cfn-bucket/templates/s3-bucket-policy.yaml
+aws cloudformation deploy \
+  --stack-name route53-alias-record-dev \
+  --template-file cloudformation/template.yaml \
+  --parameter-overrides \
+    HostedZoneId=Z04971833SSSXE4CFQ3M \
+    DomainName=aws-projects.site \
+    SubDomainName=www \
+    AliasTargetType=CloudFront \
+    DistributionDomainName=d111111abcdef8.cloudfront.net \
+    CreateIPv6Record=true
 ```
 
-### 2. Reference from Parent Stack
-
-In your parent/root CloudFormation template:
-
-```yaml
-S3BucketNestedStack:
-  Type: AWS::CloudFormation::Stack
-  Properties:
-    TemplateURL: https://s3.amazonaws.com/your-cfn-bucket/templates/s3-bucket.yaml
-    Parameters:
-      ProjectName: !Ref ProjectName
-      BucketBaseName: cfn-bucket
-      environment: !Ref Environment
-      CiSuffix: !Ref CiSuffix
-    Tags:
-      - Key: Environment
-        Value: !Ref Environment
-
-S3PolicyNestedStack:
-  Type: AWS::CloudFormation::Stack
-  DependsOn: S3BucketNestedStack
-  Properties:
-    TemplateURL: https://s3.amazonaws.com/your-cfn-bucket/templates/s3-bucket-policy.yaml
-    Parameters:
-      BucketName: !GetAtt S3BucketNestedStack.Outputs.S3BucketName
-      ProjectName: ""
-      BucketBaseName: cfn-bucket
-      environment: !Ref Environment
-      CiSuffix: !Ref CiSuffix
-    Tags:
-      - Key: Environment
-        Value: !Ref Environment
-
-Outputs:
-  BucketName:
-    Value: !GetAtt S3BucketNestedStack.Outputs.S3BucketName
-  BucketArn:
-    Value: !GetAtt S3BucketNestedStack.Outputs.S3BucketArn
-```
-
-### 3. Deploy Using AWS CLI
-
-#### Option A: Deploy Bucket Only
+### 2. Point at a Load Balancer
 
 ```bash
-# Development (without CI prefix)
-aws cloudformation create-stack \
-  --stack-name cfn-s3-bucket-dev \
-  --template-body file://templates/s3-bucket.yaml \
-  --parameters file://parameters/dev.json
-
-# Staging (without CI prefix)
-aws cloudformation create-stack \
-  --stack-name cfn-s3-bucket-stag \
-  --template-body file://templates/s3-bucket.yaml \
-  --parameters file://parameters/staging.json
-
-# Production (without CI prefix)
-aws cloudformation create-stack \
-  --stack-name cfn-s3-bucket-prod \
-  --template-body file://templates/s3-bucket.yaml \
-  --parameters file://parameters/prod.json
+aws cloudformation deploy \
+  --stack-name route53-alias-record-app \
+  --template-file cloudformation/template.yaml \
+  --parameter-overrides \
+    SubDomainName=app \
+    AliasTargetType=LoadBalancer \
+    LoadBalancerDNSName=my-alb-123.us-east-1.elb.amazonaws.com \
+    LoadBalancerHostedZoneId=Z35SXDOTRQ7X7K
 ```
 
-#### Option B: Deploy Bucket + Policy (Recommended)
+### 3. Point at an EC2 Instance
+
+Use an Elastic IP. A plain public IP changes when the instance stops or starts.
 
 ```bash
-# Deploy bucket first
-aws cloudformation create-stack \
-  --stack-name cfn-s3-bucket-dev \
-  --template-body file://templates/s3-bucket.yaml \
-  --parameters file://parameters/dev.json
-
-# Wait for bucket to be created
-aws cloudformation wait stack-create-complete --stack-name cfn-s3-bucket-dev
-
-# Get the bucket name from stack outputs
-BUCKET_NAME=$(aws cloudformation describe-stacks \
-  --stack-name cfn-s3-bucket-dev \
-  --query 'Stacks[0].Outputs[?OutputKey==`S3BucketName`].OutputValue' \
-  --output text)
-
-#### Using Integrated Mode (with bucket template parameters)
-
-```bash
-aws cloudformation create-stack \
-  --stack-name cfn-s3-policy-dev \
-  --template-body file://templates/s3-bucket-policy.yaml \
-  --parameters file://parameters/policy-dev.json
+aws cloudformation deploy \
+  --stack-name route53-alias-record-ec2 \
+  --template-file cloudformation/template.yaml \
+  --parameter-overrides \
+    SubDomainName=server \
+    AliasTargetType=Ec2 \
+    Ec2PublicIp=203.0.113.10
 ```
 
-#### Using Generic Mode (standalone with direct bucket name)
+### 4. Deploy a CI Build
+
+Set `CiSuffix` to a unique value per pipeline run, and set `KmsKey` to an existing key. The key policy must let `cloudfront.amazonaws.com` decrypt for this account's CI distributions, or CloudFront gets 403 from the bucket.
 
 ```bash
-aws cloudformation create-stack \
-  --stack-name cfn-s3-policy-dev \
-  --template-body file://templates/s3-bucket-policy.yaml \
-  --parameters \
-    ParameterKey=BucketName,ParameterValue=my-existing-bucket \
-    ParameterKey=ProjectName,ParameterValue=""
+aws cloudformation deploy \
+  --stack-name route53-alias-record-ci-$CI_PIPELINE_ID \
+  --template-file cloudformation/template.yaml \
+  --parameter-overrides \
+    SubDomainName=ci \
+    CiSuffix=$CI_PIPELINE_ID \
+    KmsKey=alias/ci-bucket-key
 ```
 
-#### Option C: Deploy with CI Suffix
+The CI distribution uses the default `*.cloudfront.net` certificate and has no alias (CNAME) configured. Requests for `ci.<DomainName>` will return a CloudFront error until you add the alias and an ACM certificate to `CiDistribution`.
 
-```bash
-# Development with CI suffix (e.g., for GitLab CI)
-aws cloudformation create-stack \
-  --stack-name cfn-s3-bucket-dev-ci \
-  --template-body file://templates/s3-bucket.yaml \
-  --parameters \
-    ParameterKey=ProjectName,ParameterValue=myproject \
-    ParameterKey=BucketBaseName,ParameterValue=cfn-bucket \
-    ParameterKey=environment,ParameterValue=devl \
-    ParameterKey=CiSuffix,ParameterValue=$CI_PIPELINE_ID
+## Repository Layout
+
+```text
+cloudformation/
+├── template.yaml        # Route 53 alias record template
+├── parameters.json      # Parameter values used by CI
+└── stack-config.json    # Stack name, template file and parameter file used by CI
 ```
-
-## Bucket Naming Convention
-
-The templates generate bucket names using the following pattern:
-
-**Without CI Suffix:**
-
-```bash
-{ProjectName}-{BucketBaseName}-{AccountId}-{Environment}-{Region}
-```
-
-Example: `myproject-cfn-bucket-123456789012-devl-us-east-1`
-
-**With CI Suffix:**
-
-```bash
-{ProjectName}-{BucketBaseName}-{AccountId}-{Environment}-{Region}-{CiSuffix}
-```
-
-Example: `myproject-cfn-bucket-123456789012-devl-us-east-1-pipeline-12345`
 
 ## Best Practices Implemented
 
-- ✅ Versioning enabled by default
-- ✅ Public access blocked by default
-- ✅ Smart bucket naming with project prefix, account ID, environment, and region
-- ✅ Optional CI suffix support for unique deployments
-- ✅ Optional policy enforcement (encryption and secure transport)
-- ✅ Export values for cross-stack references
+- ✅ Alias records use the fixed CloudFront or load balancer hosted zone IDs, with the target zone ID supplied as a parameter
+- ✅ CI bucket is private: public access blocked, versioning enabled, KMS encryption
+- ✅ CloudFront reaches the CI bucket through origin access control, and the bucket policy allows only the CI distribution
+- ✅ CI builds cannot start without a KMS key
+- ✅ Resource metadata (`com.aws.cloudformation.Context`) documents the purpose and constraints of each resource
+- ✅ Passes `cfn-lint` with no warnings
 
 ## License
 

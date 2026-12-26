@@ -3,5 +3,8 @@
   "KmsKey": "SB-KMS",
   "ProjectName": "cfn-nested",
   "BucketBaseName": "s3-nested-stack",
-  "CiSuffix": ""
+  "CiSuffix": "",
+  "HostedZoneId": "Z04971833SSSXE4CFQ3M",
+  "DomainName": "aws-projects.site",
+  "SubDomainName": "ci"
 }
