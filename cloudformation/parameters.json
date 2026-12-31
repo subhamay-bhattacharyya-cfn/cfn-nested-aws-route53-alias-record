@@ -1,7 +1,7 @@
 {
-  "Environment": "devl",
+  "HostedZoneId": "Z04971833SSSXE4CFQ3M",
+  "DomainName": "aws-projects.site",
+  "SubDomainName": "ci",
   "KmsKey": "SB-KMS",
-  "ProjectName": "cfn-nstd",
-  "BucketBaseName": "s3-nested-stack",
   "CiSuffix": ""
 }
